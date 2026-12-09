@@ -2930,7 +2930,7 @@ const dayTZ = (d = nowTZ()) => d.getDay();
       const saveCfg = () => store.set("bs_cfg2", { auto: cfg.auto, vol: cfg.vol });
 
       /* ---------------- Vaqt (Toshkent) ---------------- */
-      let syncOff = 0, demoOff = 0, demoOn = false, syncInfo = null;
+      let syncOff = 0, demoOff = 0, demoOn = false, syncInfo = null, syncDone = false;
       const nowMs = () => Date.now() + syncOff + demoOff;
       function tz(ms) {
         const d = new Date(ms + TZ);
@@ -3307,7 +3307,7 @@ const dayTZ = (d = nowTZ()) => d.getDay();
         const t = performance.now(); if (t - lastLoop < 120) return; lastLoop = t;
         const T = tz(nowMs());
         const active = demoOn || cfg.days.includes(T.dow);
-        if (active && cfg.auto) checkEvents(T);
+       if (active && cfg.auto && syncDone) checkEvents(T);   // vaqt tekshirib bo'lingandan keyingina qo'ng'iroq chaladi
         const sec = Math.floor(T.sod);
         if (sec === lastSec && lastSig !== "") return;
         lastSec = sec;
@@ -3324,36 +3324,57 @@ const dayTZ = (d = nowTZ()) => d.getDay();
       }
 
       /* ---------------- Aniq vaqt bilan sinxronlash ---------------- */
+      const isoMs = (s, zone) => Date.parse(String(s).replace(/(\.\d{3})\d+/, "$1") + (zone || ""));
+      const median = a => { a = a.slice().sort((x, y) => x - y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+
       async function fetchServerTime() {
-        const ctl = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
-        const sane = (ms) => isFinite(ms) && Math.abs(ms - Date.now()) < 36e5 * 36;   // 36 soatdan ortiq farq — noto'g'ri javob
-        const sources = [];
-        if (/^https?:$/.test(location.protocol)) sources.push(async () => {
-          const r = await fetch(location.pathname + "?_=" + Date.now(), { method: "HEAD", cache: "no-store", signal: ctl(4000) });
+        const get = (url, opt = {}) => {
+          const c = new AbortController(), id = setTimeout(() => c.abort(), 5000);
+          return fetch(url, { cache: "no-store", ...opt, signal: c.signal }).finally(() => clearTimeout(id));
+        };
+        const valid = ms => Number.isFinite(ms) && ms > 1.7e12;
+
+        const apis = [
+          ["worldtimeapi.org", async () => {
+            const j = await (await get("https://worldtimeapi.org/api/timezone/Asia/Tashkent")).json();
+            return isoMs(j.datetime);
+          }],
+          ["timeapi.io", async () => {
+            const j = await (await get("https://timeapi.io/api/time/current/zone?timeZone=Asia%2FTashkent")).json();
+            return isoMs(j.dateTime, "+05:00");
+          }]
+        ];
+        const runApi = async ([src, fn]) => {
+          const t0 = Date.now(); const ms = await fn(); const t1 = Date.now();
+          if (!valid(ms)) throw 0;
+          return { src, off: ms - (t0 + t1) / 2 };
+        };
+        const header = async () => {
+          const t0 = Date.now();
+          const r = await get(location.pathname + "?_=" + Date.now(), { method: "HEAD" });
+          const t1 = Date.now();
           const h = r.headers.get("date"), age = +r.headers.get("age") || 0;
-          if (!h) throw 0;
-          return { ms: new Date(h).getTime() + age * 1000 + 500, src: "sayt serveri" };
-        });
-        sources.push(async () => {
-          const r = await fetch("https://worldtimeapi.org/api/timezone/Asia/Tashkent", { cache: "no-store", signal: ctl(4000) });
-          const j = await r.json(); if (!j || !j.unixtime) throw 0;
-          return { ms: j.unixtime * 1000 + 500, src: "worldtimeapi.org" };
-        });
-        sources.push(async () => {
-          const r = await fetch("https://timeapi.io/api/Time/current/zone?timeZone=Asia/Tashkent", { cache: "no-store", signal: ctl(4000) });
-          const j = await r.json(); const ms = Date.parse(j.dateTime + "+05:00"); if (!isFinite(ms)) throw 0;
-          return { ms: ms + 500, src: "timeapi.io" };
-        });
-        // Barcha manbalar bir vaqtda so'raladi — birinchi to'g'ri javob olinadi
-        return new Promise(resolve => {
-          let left = sources.length, done = false;
-          sources.forEach(f => { const t0 = Date.now(); f().then(r => { if (!done && sane(r.ms)) { done = true; resolve({ ...r, t0 }); } }).catch(() => {}).finally(() => { if (!--left && !done) resolve(null); }); });
-        });
+          if (!h || age > 0) throw 0;
+          const ms = Date.parse(h) + 500;
+          if (!valid(ms)) throw 0;
+          return { src: "sayt serveri", off: ms - (t0 + t1) / 2 };
+        };
+
+        const res = await Promise.allSettled(apis.map(runApi));
+        const ok = res.filter(r => r.status === "fulfilled").map(r => r.value);
+        if (ok.length) return { src: ok.map(x => x.src).join(" + "), err: median(ok.map(x => x.off)) };
+        if (/^https?:$/.test(location.protocol)) {
+          try { const h = await header(); return { src: h.src, err: h.off }; } catch (e) {}
+        }
+        return null;
       }
+
       async function syncTime() {
-        const r = await fetchServerTime(); const t1 = Date.now();
-        if (r) { const err = r.ms - (r.t0 + t1) / 2; syncOff = err; syncInfo = { src: r.src, err }; }
-        paintSync();
+        let r = null;
+        try { r = await fetchServerTime(); } catch (e) {}
+        if (r) { syncOff = r.err; syncInfo = r; }
+        syncDone = true;
+        paintSync(); lastSig = ""; lastLoop = 0;
         return !!r;
       }
       function paintSync() {
@@ -3445,66 +3466,7 @@ const dayTZ = (d = nowTZ()) => d.getDay();
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
     })();
 
-
-    function startClock() {
-  const clockElement = document.getElementById('clock'); // Saytdagi soat ID-si
-  if (!clockElement) return;
-
-  function update() {
-    const now = new Date();
-    
-    // Aniq O'zbekiston (Toshkent) vaqtini olish
-   let vaqtFarqi = 0;
-
-// Internetdan aniq O'zbekiston vaqtini olish
-async function sinxronlash() {
-  try {
-    const javob = await fetch("https://worldtimeapi.org/api/timezone/Asia/Tashkent");
-    const malumot = await javob.json();
-    const serverVaqti = new Date(malumot.datetime).getTime();
-    vaqtFarqi = serverVaqti - Date.now();
-  } catch (e) {
-    // Internet uzilib qolsa, qurilma soatiga o'tadi
-    console.log("Internet vaqtini olishda xatolik, tizim soati ishlatilmoqda.");
-  }
-}
-
-function soatniKorsat() {
-  // Hozirgi vaqtga server farqini qo'shamiz
-  const aniqVaqt = new Date(Date.now() + vaqtFarqi);
-  
-  const uzbekVaqt = new Date(aniqVaqt.toLocaleString("en-US", { timeZone: "Asia/Tashkent" }));
-
-  const soat = String(uzbekVaqt.getHours()).padStart(2, '0');
-  const daqiqa = String(uzbekVaqt.getMinutes()).padStart(2, '0');
-  const soniya = String(uzbekVaqt.getSeconds()).padStart(2, '0');
-
-  const soatElement = document.getElementById("clock"); // HTML dagi ID ga moslang
-  if (soatElement) {
-    soatElement.textContent = `${soat}:${daqiqa}:${soniya}`;
-  }
-}
-
-// Dastlab server bilan sinxronlab olamiz va har soniyada yangilaymiz
-sinxronlash().then(() => {
-  setInterval(soatniKorsat, 1000);
-  soatniKorsat();
-});
-
-    const formatter = new Intl.DateTimeFormat('uz-UZ', options);
-    clockElement.textContent = formatter.format(now);
-  }
-
-  update();
-  setInterval(update, 1000);
-}
-
-// Sahifa to'liq yuklangach ishga tushirish
-document.addEventListener('DOMContentLoaded', startClock);
-
-
-
-  </script>
+</script>
 
 </body>
 </html>
