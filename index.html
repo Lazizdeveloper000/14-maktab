@@ -2874,38 +2874,42 @@
     (() => {
       "use strict";
 
-      const TZ = 5 * 3600 * 1000;          // Toshkent: UTC+5 (yozgi/qishki vaqt yo'q)
-      const ANTHEM_GAP = 4500;             // qo'ng'iroq bilan madhiya orasidagi pauza (ms)
-      const CATCHUP = 20;                  // brauzer kechiksa ham, 20 soniyagacha o'tkazib yuborilmaydi
-      const RING_C = 2 * Math.PI * 88;
-      const IS_LITE = document.documentElement.classList.contains("lite");
-      const DEF = { start1: "08:00", lessons: 6, lessonMin: 45, breakMin: 5, shift2: true, start2: "13:00", days: [1, 2, 3, 4, 5, 6], auto: true, vol: 1 };
-      const SND = {
-        bell:       { icon: "🔔", title: "Dars tugash qo'ng'irog'i", desc: "Har bir dars tugaganda chalinadi", file: "qongiroq.mp3" },
-        breakStart: { icon: "🗣️", title: "Tanaffus boshlandi", desc: "Qo'ng'iroqdan keyin darhol avtomatik yangraydi", file: "tanafus boshlan.mp3" },
-        breakEnd:   { icon: "⏰", title: "Tanaffus tugadi", desc: "Tanaffus tugaganda qo'ng'iroqdan keyin avtomatik yangraydi", file: "yangica.mp3" },
-        anthem:     { icon: "🎼", title: "O'zbekiston Respublikasi Davlat madhiyasi", desc: "Faqat dushanba kuni, 08:00 va 13:00 da qo'ng'iroqdan 4–5 soniya keyin yangraydi", file: "madhiya.mp3" },
-        dayStart:   { icon: "🎵", title: "Seshanba–shanba · 08:00 va 13:00 ovozi", desc: "Faqat seshanba–shanba 08:00 va 13:00 da qo'ng'iroqdan 4–5 soniya keyin chalinadi. Faylni o'zingiz tanlaysiz", file: "sakkizdavabirdac.mp3", optional: true },
-        announce:   { icon: "📢", title: "E'lon", desc: "Avtomatik chalinmaydi. Faylni tanlang va «E'lon berish» tugmasini bosing", file: "", manual: true }
-      };
-      const WEEK = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
-      const DAYS_UI = [[1, "Du"], [2, "Se"], [3, "Ch"], [4, "Pa"], [5, "Ju"], [6, "Sh"], [0, "Ya"]];
-      const MONTH = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentyabr", "oktyabr", "noyabr", "dekabr"];
+     const TZ = 5 * 3600 * 1000;          // Toshkent / Sirdaryo: UTC+5 (yozgi/qishki vaqt yo'q)
+const ANTHEM_GAP = 4500;             // qo'ng'iroq bilan madhiya orasidagi pauza (ms)
+const CATCHUP = 20;                  // brauzer kechiksa ham, 20 soniyagacha o'tkazib yuborilmaydi
+const RING_C = 2 * Math.PI * 88;
+const IS_LITE = document.documentElement.classList.contains("lite");
+const DEF = { start1: "08:00", lessons: 6, lessonMin: 45, breakMin: 5, shift2: true, start2: "13:00", days: [1, 2, 3, 4, 5, 6], auto: true, vol: 1 };
+const SND = {
+  bell:       { icon: "🔔", title: "Dars tugash qo'ng'irog'i", desc: "Har bir dars tugaganda chalinadi", file: "qongiroq.mp3" },
+  breakStart: { icon: "🗣️", title: "Tanaffus boshlandi", desc: "Qo'ng'iroqdan keyin darhol avtomatik yangraydi", file: "tanafus boshlan.mp3" },
+  breakEnd:   { icon: "⏰", title: "Tanaffus tugadi", desc: "Tanaffus tugaganda qo'ng'iroqdan keyin avtomatik yangraydi", file: "yangica.mp3" },
+  anthem:     { icon: "🎼", title: "O'zbekiston Respublikasi Davlat madhiyasi", desc: "Faqat dushanba kuni, 08:00 va 13:00 da qo'ng'iroqdan 4–5 soniya keyin yangraydi", file: "madhiya.mp3" },
+  dayStart:   { icon: "🎵", title: "Seshanba-shanba · 08:00 va 13:00 ovozi", desc: "Faqat seshanba-shanba 08:00 va 13:00 da qo'ng'iroqdan 4–5 soniya keyin chalinadi. Faylni o'zingiz tanlaysiz", file: "sakkizdavabirdac.mp3", optional: true },
+  announce:   { icon: "📢", title: "E'lon", desc: "Avtomatik chalinmaydi. Faylni tanlang va «E'lon berish» tugmasini bosing", file: "", manual: true }
+};
+const WEEK = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
+const DAYS_UI = [[1, "Du"], [2, "Se"], [3, "Ch"], [4, "Pa"], [5, "Ju"], [6, "Sh"], [0, "Ya"]];
+const MONTH = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentyabr", "oktyabr", "noyabr", "dekabr"];
 
-      const $ = id => document.getElementById(id);
-      const pad = n => String(n).padStart(2, "0");
-      const hms = s => `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor(s % 3600 / 60))}:${pad(Math.floor(s % 60))}`;
-      const hm = s => hms(s).slice(0, 5);
-      const mmss = s => { s = Math.max(0, Math.ceil(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? pad(h) + ":" : "") + pad(m) + ":" + pad(x); };
-      const parseHM = v => { const [h, m] = String(v || "").split(":").map(Number); return (h || 0) * 3600 + (m || 0) * 60; };
-      const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-      const store = {
-        get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-        set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-      };
-      const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
-      const toast = m => { if (typeof showToast === "function") showToast(m); };
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const hms = s => `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor(s % 3600 / 60))}:${pad(Math.floor(s % 60))}`;
+const hm = s => hms(s).slice(0, 5);
+const mmss = s => { s = Math.max(0, Math.ceil(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? pad(h) + ":" : "") + pad(m) + ":" + pad(x); };
+const parseHM = v => { const [h, m] = String(v || "").split(":").map(Number); return (h || 0) * 3600 + (m || 0) * 60; };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+const toast = m => { if (typeof showToast === "function") showToast(m); };
 
+// Qurilma vaqt mintaqasiga qaramay aniq UTC+5 (Sirdaryo / Toshkent) vaqtini olish
+const nowTZ = () => new Date(Date.now() + new Date().getTimezoneOffset() * 60000 + TZ);
+const secTZ = (d = nowTZ()) => d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+const dayTZ = (d = nowTZ()) => d.getDay();
       /* ---------------- Sozlamalar ---------------- */
       // MUHIM: jadval (boshlanish vaqti, dars/tanaffus davomiyligi, kunlar) har doim DEF dan olinadi,
       // shuning uchun Vercel'da ham, telefonda ham, kompyuterda ham QO'NG'IROQ VAQTI BIR XIL bo'ladi.
@@ -3450,13 +3454,42 @@
     const now = new Date();
     
     // Aniq O'zbekiston (Toshkent) vaqtini olish
-    const options = {
-      timeZone: 'Asia/Tashkent',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false
-    };
+   let vaqtFarqi = 0;
+
+// Internetdan aniq O'zbekiston vaqtini olish
+async function sinxronlash() {
+  try {
+    const javob = await fetch("https://worldtimeapi.org/api/timezone/Asia/Tashkent");
+    const malumot = await javob.json();
+    const serverVaqti = new Date(malumot.datetime).getTime();
+    vaqtFarqi = serverVaqti - Date.now();
+  } catch (e) {
+    // Internet uzilib qolsa, qurilma soatiga o'tadi
+    console.log("Internet vaqtini olishda xatolik, tizim soati ishlatilmoqda.");
+  }
+}
+
+function soatniKorsat() {
+  // Hozirgi vaqtga server farqini qo'shamiz
+  const aniqVaqt = new Date(Date.now() + vaqtFarqi);
+  
+  const uzbekVaqt = new Date(aniqVaqt.toLocaleString("en-US", { timeZone: "Asia/Tashkent" }));
+
+  const soat = String(uzbekVaqt.getHours()).padStart(2, '0');
+  const daqiqa = String(uzbekVaqt.getMinutes()).padStart(2, '0');
+  const soniya = String(uzbekVaqt.getSeconds()).padStart(2, '0');
+
+  const soatElement = document.getElementById("clock"); // HTML dagi ID ga moslang
+  if (soatElement) {
+    soatElement.textContent = `${soat}:${daqiqa}:${soniya}`;
+  }
+}
+
+// Dastlab server bilan sinxronlab olamiz va har soniyada yangilaymiz
+sinxronlash().then(() => {
+  setInterval(soatniKorsat, 1000);
+  soatniKorsat();
+});
 
     const formatter = new Intl.DateTimeFormat('uz-UZ', options);
     clockElement.textContent = formatter.format(now);
